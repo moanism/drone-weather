@@ -159,6 +159,17 @@ html.compact .info-btn svg{width:19px;height:19px}
 .sheet .about p{margin:0 0 10px}
 .sheet .about h3{margin:0 0 6px;font-size:1rem}
 
+/* loading a new place: grey out the old forecast so its colours can't be read as the new spot's */
+#main{transition:opacity .2s,filter .2s}
+body.loading #main{filter:grayscale(1);opacity:.3;pointer-events:none;user-select:none}
+.loader{display:none}
+body.loading .loader{display:flex;position:fixed;z-index:20;top:38%;left:50%;transform:translate(-50%,-50%);flex-direction:column;align-items:center;gap:12px;
+  min-width:200px;max-width:calc(100vw - 40px);padding:20px 26px;border-radius:16px;background:var(--surface);color:var(--ink);box-shadow:0 10px 34px rgba(10,18,25,.22);text-align:center;font-weight:600}
+.loader .spin{width:44px;height:44px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.loader small{display:block;font-weight:400;color:var(--muted);margin-top:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.loader .spin{animation-duration:2.4s}}
+
 /* details sheet */
 .sheet[open]{display:block}
 .sheet{position:fixed;inset:auto 0 0 0;margin:0 auto;width:100%;max-width:560px;max-height:85vh;overflow:auto;border:0;padding:0;border-radius:18px 18px 0 0;background:var(--surface);color:var(--ink);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -199,6 +210,7 @@ html.compact .info-btn svg{width:19px;height:19px}
     <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17) plus control zones and firing areas from <a href="https://www.openaip.net">OpenAIP</a> (CC BY-NC 4.0), stored in <code>airspace-il.geojson</code>. Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
   </footer>
 </div>
+<div class="loader" id="loader" role="status" aria-live="polite"><span class="spin" aria-hidden="true"></span><span id="loaderText">Loading…</span></div>
 <dialog class="sheet" id="sheet" aria-label="Card details"></dialog>
 
 <script>
@@ -656,6 +668,7 @@ function evalHeight() {
    7. RENDER
    ========================================================================= */
 function render() {
+  stopLoading();
   const hours = state.hours;
   if (!hours.length) return;
   hours.forEach(h => { h.cards = evaluate(h); h.verdict = verdictOf(h.cards); });
@@ -768,18 +781,31 @@ function nextWindow() {
    8. FLOW — load live data, fall back to sample data
    ========================================================================= */
 const setStatus = t => $('#status').textContent = t;
+// While a new place loads, the old forecast is greyed out and can't be tapped, with a spinner naming the new place.
+let loadTok = 0;
+function startLoading(text) {
+  const sh = $('#sheet'); if (sh.open) sh.close();
+  $('#loaderText').innerHTML = text;
+  $('#main').setAttribute('aria-busy', 'true');
+  document.body.classList.add('loading');
+  return ++loadTok;
+}
+function stopLoading() { document.body.classList.remove('loading'); $('#main').removeAttribute('aria-busy'); }
 function showNotice(t) { const n = $('#notice'); n.hidden = !t; n.textContent = t || ''; }
 
 async function load(loc) {
-  state.loc = loc; state.sel = 0;
+  const tok = startLoading(`Loading forecast<small>for ${esc(loc.name)}</small>`);
   try { localStorage.setItem(STORE_KEY, JSON.stringify(loc)); } catch (e) {}
   setStatus(`Loading forecast for ${loc.name}…`);
   let fc;
   try { fc = await fetchForecast(loc.lat, loc.lon); }
-  catch (e) { return startDemo(loc, true); }
+  catch (e) { if (tok === loadTok) startDemo(loc, true); return; }
+  if (tok !== loadTok) return;   // a newer place was picked meanwhile
   showNotice('');
   const [metar, kp, tles, zones, apts] = await Promise.allSettled([fetchMetar(loc.lat, loc.lon), fetchKp(), fetchTles(),
     loadZones(), fetchAirports(loc.lat, loc.lon)]);
+  if (tok !== loadTok) return;
+  state.loc = loc; state.sel = 0;
   state.metar = metar.status === 'fulfilled' ? metar.value : null;
   state.airspace = null; state.airspaceErr = '';
   if (zones.status === 'fulfilled') {
@@ -883,9 +909,10 @@ document.addEventListener('click', e => { if (!e.target.closest('.where')) $('#r
 $('#geoBtn').addEventListener('click', () => {
   if (!navigator.geolocation) return setStatus('Location isn’t available in this browser. Search for a place instead.');
   setStatus('Finding your location…');
+  const tok = startLoading('Finding your location…');
   navigator.geolocation.getCurrentPosition(
-    p => load({ name: 'your location', lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }),
-    () => setStatus('Couldn’t get your location. Allow location access or search for a place.'),
+    p => { if (tok === loadTok) load({ name: 'your location', lat: +p.coords.latitude.toFixed(3), lon: +p.coords.longitude.toFixed(3) }); },
+    () => { if (tok !== loadTok) return; stopLoading(); setStatus('Couldn’t get your location. Allow location access or search for a place.'); },
     { timeout: 10000, maximumAge: 600000 });
 });
 $('#demoBtn').addEventListener('click', () => startDemo(null, false));
