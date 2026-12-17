@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>t</title>
+<style>body{margin:0;display:flex;flex-wrap:wrap;gap:12px;padding:6px;font:12px sans-serif}iframe{border:1px solid #999}</style>
+<div><div>360 loading</div><iframe id="a" src="index.html" width="360" height="640"></iframe></div>
+<div><div>360 real load() then done</div><iframe id="d" src="index.html" width="360" height="640"></iframe></div>
+<div><div>880 full loading</div><iframe id="c" src="index.html" width="700" height="640"></iframe></div>
+<script>
+for (const id of ['a','c','d']) {
+  const f = document.getElementById(id);
+  f.onload = () => setTimeout(() => {
+    const w = f.contentWindow, d = f.contentDocument;
+    d.getElementById('demoBtn').click();
+    setTimeout(() => {
+      if (id === 'd') w.load({ name: 'Tel Aviv', lat: 32.08, lon: 34.78 });
+      else w.startLoading('Loading forecast<small>for Tel Aviv</small>');
+    }, 700);
+  }, 600);
+}
+</script>
