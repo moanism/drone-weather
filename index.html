@@ -129,7 +129,7 @@ footer p{margin:0 0 6px}
 
   <footer>
     <p>Limits used: max wind resistance 10.7 m/s (Level 5), operating temperature −10 to 40 °C, Normal-mode top speed 8 m/s, GPS + Galileo + BeiDou. The Avata 2 has no water resistance. Thresholds live in one <code>LIMITS</code> object if you want to tune them.</p>
-    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits). Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules.</p>
+    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17, stored in <code>airspace-il.geojson</code>). Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
   </footer>
 </div>
 
@@ -145,7 +145,10 @@ const LIMITS = {
   cloud:  { baseStop: 150, baseWarn: 500, lowCoverSig: 25, visStop: 1000, visWarn: 3000, rhWarn: 95 },
   gnss:   { go: 15, warn: 10, kpWarn: 5, kpStop: 7, minElevDeg: 10 },
   daylight: { twilightMin: 30 },
+  // Israel recreational rules (Flight Regulations (Drone Operation) 2024, as summarised by the CAAI)
+  airspace: { maxHeightM: 50, runwayM: 2000, edgeWarnM: 300, airportSearchKm: 12 },
 };
+const ZONES_URL = 'airspace-il.geojson';
 const HOURS_AHEAD = 48;
 const STORE_KEY = 'avata2-wx-location';
 
@@ -400,8 +403,8 @@ function evalAirport(h) {
     rule: `${CAT_TEXT[cat] || ''}`, extra: m.rawOb ? `<p class="raw">${esc(m.rawOb)}</p>` : '' };
 }
 
-const EVALUATORS = [evalWind, evalGust, evalDirection, evalPrecip, evalTemp, evalCloud, evalSats, evalDaylight, evalAirport];
-const evaluate = h => EVALUATORS.map(f => f(h));
+const EVALUATORS = [evalAirspace, evalWind, evalGust, evalDirection, evalPrecip, evalTemp, evalCloud, evalSats, evalDaylight, evalAirport, evalHeight];
+const evaluate = h => EVALUATORS.map(f => f(h)).filter(Boolean);
 const verdictOf = cards => worst(cards.filter(c => c.tone !== 'info').map(c => c.tone));
 
 function arrowSVG(fromDeg) {
@@ -412,7 +415,7 @@ function arrowSVG(fromDeg) {
 /* =========================================================================
    6. MODEL — build the next 48 hours
    ========================================================================= */
-const state = { loc: null, hours: [], sel: 0, metar: null, demo: false };
+const state = { loc: null, hours: [], sel: 0, metar: null, demo: false, airspace: null, airspaceErr: '' };
 
 function buildHours(fc, extras) {
   const off = (fc.utc_offset_seconds || 0) * 1000, H = fc.hourly, D = fc.daily;
@@ -439,6 +442,130 @@ function buildHours(fc, extras) {
     h.cards = null;
   }
   return hours;
+}
+
+/* =========================================================================
+   6b. AIRSPACE — fixed zones from the CAAI zone list (AIP section A-17) + airports
+   ========================================================================= */
+// Not authoritative: temporary closures (NOTAMs) and emergency bans are not in the file.
+const ZONE_KIND = {
+  prohibited: { tone: 'stop', label: 'Prohibited area' },
+  drone:      { tone: 'stop', label: 'Drone no-fly area' },
+  park:       { tone: 'stop', label: 'Nature reserve or national park' },
+  restricted: { tone: 'warn', label: 'Restricted area' },
+  danger:     { tone: 'warn', label: 'Danger area' },
+};
+let zonesPromise = null;
+function loadZones() {
+  if (!zonesPromise) zonesPromise = getJSON(ZONES_URL).catch(e => { zonesPromise = null; throw e; });
+  return zonesPromise;
+}
+
+// Local flat projection in metres around (lat0, lon0); fine at the scale of one zone.
+function projector(lat0, lon0) {
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+  return ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky];
+}
+function insideRing(pt, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function distToRingM(pt, ring) {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j], [bx, by] = ring[i], dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(pt[0] - ax - t * dx, pt[1] - ay - t * dy));
+  }
+  return best;
+}
+// Returns { inside, edgeM } for one feature; edgeM = distance to the boundary in metres.
+function zoneHit(f, lat, lon) {
+  const g = f.geometry, P = projector(lat, lon), me = [0, 0];
+  if (g.type === 'Point') {
+    const d = haversineKm(lat, lon, g.coordinates[1], g.coordinates[0]) * 1000, r = f.properties.radiusM;
+    return { inside: d <= r, edgeM: Math.abs(d - r) };
+  }
+  const polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+  let inside = false, edgeM = Infinity;
+  for (const poly of polys) {
+    const rings = poly.map(r => r.map(P));
+    if (insideRing(me, rings[0]) && !rings.slice(1).some(h => insideRing(me, h))) inside = true;
+    for (const r of rings) edgeM = Math.min(edgeM, distToRingM(me, r));
+  }
+  return { inside, edgeM };
+}
+// Does the zone reach down into the 0–50 m band we're allowed to fly in?
+function reachesUs(p, groundM) {
+  const low = p.lower || { m: 0, ref: 'GND' };
+  const lowAgl = low.ref === 'AMSL' ? (groundM == null ? 0 : low.m - groundM) : low.m;
+  return lowAgl <= LIMITS.airspace.maxHeightM;
+}
+const zoneName = p => `${esc(p.id)}${p.name ? ' ' + esc(p.name) : ''}`;
+
+// Airports near the spot, from the same service the METAR comes from. Runway length (ft) widens the 2 km rule.
+async function fetchAirports(lat, lon) {
+  const d = LIMITS.airspace.airportSearchKm / 111;
+  const bbox = [lat - d, lon - d, lat + d, lon + d].map(v => v.toFixed(3)).join(',');
+  const list = await getJSON(`https://aviationweather.gov/api/data/airport?bbox=${bbox}&format=json`);
+  return (Array.isArray(list) ? list : []).filter(a => a.lat != null && a.lon != null).map(a => {
+    const lens = (a.runways || []).map(r => parseFloat(String(r.dimension || '').split('x')[0])).filter(n => n > 0);
+    const halfRunwayM = lens.length ? Math.max(...lens) * 0.3048 / 2 : 0;
+    const distM = haversineKm(lat, lon, a.lat, a.lon) * 1000;
+    return { id: a.icaoId || a.id || '', name: a.name || '', distM, clearM: distM - halfRunwayM, hasRunways: lens.length > 0 };
+  }).sort((a, b) => a.clearM - b.clearM);
+}
+
+// One result per location (zones don't change by the hour in this file).
+function assessAirspace(zones, airports, lat, lon, groundM) {
+  const res = { tone: 'go', hits: [], near: [], airport: null, inCoverage: true, meta: zones };
+  const c = zones.coverage;                               // [[south, west], [north, east]]
+  if (c && (lat < c[0][0] || lat > c[1][0] || lon < c[0][1] || lon > c[1][1])) { res.inCoverage = false; res.tone = 'info'; return res; }
+  for (const f of zones.features || []) {
+    const p = f.properties || {}, kind = ZONE_KIND[p.kind]; if (!kind) continue;
+    const { inside, edgeM } = zoneHit(f, lat, lon);
+    if (!reachesUs(p, groundM)) continue;
+    if (inside) res.hits.push({ p, kind });
+    else if (edgeM <= LIMITS.airspace.edgeWarnM) res.near.push({ p, kind, edgeM });
+  }
+  if (airports && airports.length) {
+    const a = airports[0];
+    if (a.clearM <= LIMITS.airspace.runwayM) res.airport = a;
+  }
+  const tones = [...res.hits.map(x => x.kind.tone), res.near.length ? 'warn' : 'go', res.airport ? 'stop' : 'go'];
+  res.tone = worst(tones);
+  return res;
+}
+
+function evalAirspace() {
+  const a = state.airspace;
+  const rule = 'Fixed zones from the CAAI zone list. Temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
+  if (state.demo) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Not checked for sample data', rule };
+  if (!a) return { key: 'air', title: 'Airspace', tone: 'info', value: '?', unit: '', sub: state.airspaceErr || 'Zone list not loaded', rule };
+  const ed = a.meta.edition ? ` Zone list ${esc(a.meta.edition)}${a.meta.effective ? ', ' + esc(a.meta.effective) : ''}.` : '';
+  if (!a.inCoverage) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Outside Israel: no zone data for this spot', rule };
+  const empty = !(a.meta.features || []).length;
+  const lines = [];
+  if (empty) lines.push('Zone list not added yet, so zones weren’t checked');
+  for (const x of a.hits) lines.push(`Inside ${zoneName(x.p)} (${x.kind.label.toLowerCase()})${x.p.hours ? `, ${esc(x.p.hours)}` : ''}`);
+  if (a.airport) lines.push(`${fmt(Math.max(0, a.airport.clearM) / 1000, 1)} km from ${a.airport.hasRunways ? 'the runway at ' : ''}${esc(a.airport.id)} ${esc(a.airport.name)}; keep 2 km away`);
+  for (const x of a.near) lines.push(`${fmt(x.edgeM, 0)} m from the edge of ${zoneName(x.p)}`);
+  const tone = empty && a.tone === 'go' ? 'info' : a.tone;
+  const value = tone === 'stop' ? 'No-fly' : tone === 'warn' ? 'Check' : tone === 'info' ? '?' : 'Clear';
+  const sub = (lines.length ? lines.join('. ') + '.' : 'Not inside any fixed zone.') + ed +
+    (a.airportsErr ? ' Couldn’t check nearby airports.' : '');
+  return { key: 'air', title: 'Airspace', tone, value, unit: '', sub, rule };
+}
+
+function evalHeight() {
+  if (state.demo || !state.airspace || !state.airspace.inCoverage) return null;
+  return { key: 'alt', title: 'Height limit', tone: 'info', value: String(LIMITS.airspace.maxHeightM), unit: 'm',
+    sub: 'Highest you may fly above the ground for recreation in Israel',
+    rule: 'The wind card also checks 120 m wind, which is above this limit' };
 }
 
 /* =========================================================================
@@ -518,11 +645,17 @@ async function load(loc) {
   try { fc = await fetchForecast(loc.lat, loc.lon); }
   catch (e) { return startDemo(loc, true); }
   showNotice('');
-  const [metar, kp, tles] = await Promise.allSettled([fetchMetar(loc.lat, loc.lon), fetchKp(), fetchTles()]);
+  const [metar, kp, tles, zones, apts] = await Promise.allSettled([fetchMetar(loc.lat, loc.lon), fetchKp(), fetchTles(),
+    loadZones(), fetchAirports(loc.lat, loc.lon)]);
   state.metar = metar.status === 'fulfilled' ? metar.value : null;
+  state.airspace = null; state.airspaceErr = '';
+  if (zones.status === 'fulfilled') {
+    state.airspace = assessAirspace(zones.value, apts.status === 'fulfilled' ? apts.value : null, loc.lat, loc.lon, fc.elevation);
+    state.airspace.airportsErr = apts.status === 'rejected';
+  } else state.airspaceErr = 'Couldn’t load the zone list';
   state.demo = false;
   state.hours = buildHours(fc, { kp: kp.status === 'fulfilled' ? kp.value : null, tles: tles.status === 'fulfilled' ? tles.value : null });
-  const missing = [metar.status === 'rejected' && 'airport report', kp.status === 'rejected' && 'Kp index', tles.status === 'rejected' && 'satellite orbits'].filter(Boolean);
+  const missing = [metar.status === 'rejected' && 'airport report', zones.status === 'rejected' && 'airspace zones', kp.status === 'rejected' && 'Kp index', tles.status === 'rejected' && 'satellite orbits'].filter(Boolean);
   setStatus(`Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${missing.length ? `. Couldn’t load: ${missing.join(', ')}` : ''}`);
   render();
 }

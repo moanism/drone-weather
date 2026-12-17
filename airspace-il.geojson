@@ -1,0 +1,9 @@
+{
+  "type": "FeatureCollection",
+  "source": "Civil Aviation Authority of Israel, AIP domestic section A-17 (prohibited, restricted and danger areas)",
+  "edition": null,
+  "effective": null,
+  "units": "metres; lower/upper ref is GND or AMSL",
+  "coverage": [[29.45, 34.2], [33.35, 35.95]],
+  "features": []
+}
