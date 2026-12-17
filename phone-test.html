@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>t</title>
+<style>body{margin:0;display:flex;gap:16px;padding:8px;font:12px sans-serif}iframe{border:1px solid #999}</style>
+<div><div>360x640 main</div><iframe id="a" src="index.html" width="360" height="640"></iframe></div>
+<div><div>360x640 info open</div><iframe id="b" src="index.html" width="360" height="640"></iframe></div>
+<div><div>412x732 info open</div><iframe id="c" src="index.html" width="412" height="732"></iframe></div>
+<script>
+for (const id of ['a','b','c']) {
+  const f = document.getElementById(id);
+  f.onload = () => setTimeout(() => {
+    const d = f.contentDocument; const b = d.getElementById('demoBtn'); if (b) b.click();
+    if (id !== 'a') setTimeout(() => { const i = d.getElementById('infoBtn'); if (i) i.click(); }, 800);
+  }, 600);
+}
+</script>
