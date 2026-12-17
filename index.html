@@ -101,19 +101,79 @@ header.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:end;justify-con
 footer{margin-top:28px;font-size:.84rem;color:var(--muted);max-width:75ch}
 footer p{margin:0 0 6px}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+
+/* ---- view switch + icons (full view looks as before) ---- */
+.btn svg{display:none}
+.t-short{display:none}
+.btn.view{padding:0;margin-top:4px;border:0;background:none;color:var(--accent);font-size:.85rem;text-decoration:underline;text-underline-offset:2px}
+.tiles,.sheet,.fine{display:none}
+
+/* ---- Compact view: every card on one phone screen, details on tap ---- */
+html.compact body{font-size:15px}
+html.compact .app{padding:8px 10px 24px}
+html.compact header.top{flex-wrap:nowrap;align-items:center;gap:6px;margin-bottom:6px}
+html.compact .brand{display:contents}
+html.compact .where{order:2}
+html.compact .btn.view{order:3;margin:0;border:1px solid var(--line);background:var(--surface);color:inherit;text-decoration:none}
+html.compact .brand p,html.compact .t-long,html.compact .btn .lbl{display:none}
+html.compact .t-short{display:inline}
+html.compact .brand h1{font-size:1.15rem;white-space:nowrap}
+html.compact .where{flex:1 1 0;min-width:0;gap:4px;flex-wrap:nowrap;max-width:none}
+html.compact .where input{flex:1 1 0;width:0;min-width:0;padding:7px 9px;border-radius:9px;font-size:.95rem}
+html.compact .btn{padding:0;width:36px;height:36px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px}
+html.compact .btn svg{display:block;width:19px;height:19px}
+html.compact .empty .btn{width:auto;padding:8px 12px;height:auto}
+html.compact .notice{padding:6px 10px;margin-bottom:6px;font-size:.8rem}
+html.compact .status{font-size:.74rem;min-height:0;margin:0 0 4px}
+html.compact .status:empty{display:none}
+html.compact .hero{grid-template-columns:auto 1fr;gap:0 12px;padding:9px 14px;border-radius:14px;margin-bottom:6px}
+html.compact .hero .verdict{font-size:2.1rem}
+html.compact .hero .when{font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.compact .hero .why{display:none}
+html.compact .hero .next{margin:0;font-size:.82rem}
+html.compact .ribbon-wrap{margin:0 0 6px}
+html.compact .ribbon-head{font-size:.72rem;margin-bottom:0}
+html.compact .ribbon-head span+span{display:none}
+html.compact .ribbon{gap:2px;padding:3px 2px 4px}
+html.compact .hr{flex-basis:27px;gap:2px}
+html.compact .hr .bar{height:26px;border-radius:5px}
+html.compact .hr .lab{font-size:.68rem}
+html.compact .hr .day{font-size:.6rem;top:-1px;left:2px}
+html.compact .hr.newday{margin-left:6px}
+html.compact .grid{display:none}
+html.compact .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.tile{position:relative;border:0;border-radius:12px;padding:8px 9px 7px;min-height:70px;min-width:0;text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;gap:2px;transition:background .25s}
+.tile .tl{font-size:.78rem;font-weight:600;line-height:1.1;padding-right:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .mark{position:absolute;top:6px;right:6px;width:17px;height:17px;border-radius:50%;border:1.5px solid currentColor;font-size:.7rem;font-weight:700;line-height:14px;text-align:center}
+.tile .tv{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;font-size:1.5rem;line-height:1;font-variant-numeric:tabular-nums;display:flex;align-items:baseline;gap:3px;white-space:nowrap;overflow:hidden}
+.tile .tv small{font-family:"Barlow",system-ui,sans-serif;font-size:.72rem;font-weight:500;opacity:.85}
+.tile .tv .arrow{width:20px;height:20px;align-self:center}
+.tile:active{filter:brightness(.95)}
+html.compact .fine{display:block;margin:8px 2px 0;font-size:.74rem;color:var(--muted)}
+html.compact footer{margin-top:18px;font-size:.76rem}
+
+/* details sheet */
+.sheet[open]{display:block}
+.sheet{position:fixed;inset:auto 0 0 0;margin:0 auto;width:100%;max-width:560px;max-height:85vh;overflow:auto;border:0;padding:0;border-radius:18px 18px 0 0;background:var(--surface);color:var(--ink);padding-bottom:env(safe-area-inset-bottom,0px)}
+.sheet::backdrop{background:rgba(10,18,25,.45)}
+.sheet-in{padding:10px 12px 14px}
+.sheet-head{display:flex;justify-content:space-between;align-items:center;margin:0 2px 8px;font-size:.85rem;color:var(--muted)}
+.sheet-head .btn,html.compact .sheet-head .btn{width:auto;height:auto;flex:0 0 auto;padding:6px 14px}
+.sheet .card{gap:6px}
 </style>
 </head>
 <body>
 <div class="app">
   <header class="top">
     <div class="brand">
-      <h1>Avata 2 flight weather</h1>
+      <h1><span class="t-long">Avata 2 flight weather</span><span class="t-short">Avata 2</span></h1>
       <p>Hour-by-hour go/no-go, checked against the DJI Avata 2’s limits</p>
+      <button class="btn view" type="button" id="viewBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="lbl">Compact view</span></button>
     </div>
     <form class="where" id="searchForm" autocomplete="off">
-      <input id="q" type="search" placeholder="Search a place" aria-label="Search a place">
-      <button class="btn" type="submit">Search</button>
-      <button class="btn" type="button" id="geoBtn">Use my location</button>
+      <input id="q" type="search" placeholder="Search a place" aria-label="Search a place" enterkeyhint="search">
+      <button class="btn" type="submit" aria-label="Search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><span class="lbl">Search</span></button>
+      <button class="btn" type="button" id="geoBtn" aria-label="Use my location"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg><span class="lbl">Use my location</span></button>
       <ul class="results" id="results" hidden></ul>
     </form>
   </header>
@@ -132,6 +192,7 @@ footer p{margin:0 0 6px}
     <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17) plus control zones and firing areas from <a href="https://www.openaip.net">OpenAIP</a> (CC BY-NC 4.0), stored in <code>airspace-il.geojson</code>. Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
   </footer>
 </div>
+<dialog class="sheet" id="sheet" aria-label="Card details"></dialog>
 
 <script>
 /* =========================================================================
@@ -398,7 +459,9 @@ function evalDaylight(h) {
   else if (t > ss - tw && t <= ss) { tone = 'warn'; sub = 'Sunset soon: land with light to spare'; }
   else if ((t > ss && t <= ss + tw) || (t >= sr - tw && t < sr)) { tone = 'warn'; sub = 'Civil twilight: many countries require an anti-collision light'; }
   else { tone = 'stop'; sub = 'Dark: vision positioning degrades and line of sight is hard'; }
+  const early = t < sr;
   return { key: 'sun', title: 'Sunrise & sunset', tone, value: `${hhmm(h.sunrise)}–${hhmm(h.sunset)}`, unit: '',
+    short: early ? 'Sunrise' : 'Sunset', mini: hhmm(early ? h.sunrise : h.sunset), miniUnit: '',
     sub, rule: 'Downward vision positioning needs good light' };
 }
 
@@ -613,13 +676,52 @@ function render() {
           ${(i === 0 || newDay) ? `<span class="day">${dayOf(x.time)}</span>` : ''}<span class="bar"></span><span class="lab">${hhmm(x.time).slice(0, 2)}</span></button>`;
       }).join('')}</div>
     </section>
-    <section class="grid">${h.cards.map(cardHTML).join('')}</section>`;
+    <section class="grid">${h.cards.map(cardHTML).join('')}</section>
+    <section class="tiles" id="tiles" aria-label="Checks for this hour, tap one for details">${h.cards.map(tileHTML).join('')}</section>
+    ${state.demo ? '' : '<p class="fine">Tap a card for details. Airspace covers fixed zones only: check DronesIL for closures before you fly.</p>'}`;
 
   $('#ribbon').addEventListener('click', e => {
     const b = e.target.closest('.hr'); if (!b) return;
     state.sel = +b.dataset.i; const x = $('#ribbon').scrollLeft; render(); $('#ribbon').scrollLeft = x;
   });
+  $('#tiles').addEventListener('click', e => {
+    const b = e.target.closest('.tile'); if (b) openSheet(b.dataset.k);
+  });
 }
+
+/* ---- Compact view: short tiles, full card in a sheet on tap ---- */
+const SHORT = { air: 'Airspace', wind: 'Wind', gust: 'Gusts', dir: 'Direction', precip: 'Rain', temp: 'Temp',
+  cloud: 'Low cloud', sats: 'Satellites', sun: 'Sunset', apt: 'Airport', alt: 'Max height' };
+const MARK = { go: '✓', warn: '!', stop: '✕', info: 'i' };
+
+function tileHTML(c) {
+  const label = c.short || SHORT[c.key] || c.title;
+  const val = c.mini ?? c.value, unit = c.miniUnit ?? c.unit;
+  const arrow = c.key === 'dir' ? c.extra : '';
+  const said = `${val}${unit ? ' ' + unit : ''}`;
+  const aria = `${label}: ${said === TONE_LABEL[c.tone] ? said : `${TONE_LABEL[c.tone]}, ${said}`}. Show details`;
+  return `<button type="button" class="tile t-${c.tone}" data-k="${c.key}" aria-label="${esc(aria)}">
+    <span class="tl">${esc(label)}</span><span class="mark" aria-hidden="true">${MARK[c.tone]}</span>
+    <span class="tv" aria-hidden="true">${arrow}<span>${esc(val)}</span>${unit ? `<small>${esc(unit)}</small>` : ''}</span></button>`;
+}
+
+function openSheet(key) {
+  const h = state.hours[state.sel], c = h && h.cards.find(x => x.key === key);
+  if (!c) return;
+  const sh = $('#sheet');
+  sh.innerHTML = `<div class="sheet-in">
+    <div class="sheet-head"><span>${dayOf(h.time)} ${hhmm(h.time)} at ${esc(state.loc.name)}</span>
+      <button class="btn" type="button" id="sheetClose">Close</button></div>
+    ${cardHTML(c)}</div>`;
+  $('#sheetClose').onclick = () => sh.close();
+  if (sh.open) return;
+  if (typeof sh.showModal === 'function') sh.showModal(); else sh.setAttribute('open', '');
+  try { history.pushState({ sheet: true }, ''); } catch (e) {}
+}
+// Close on a tap outside the sheet, and let the phone's Back gesture close it instead of leaving the page.
+$('#sheet').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('#sheet').addEventListener('close', () => { if (history.state && history.state.sheet) history.back(); });
+window.addEventListener('popstate', () => { const sh = $('#sheet'); if (sh.open) sh.close(); });
 
 function cardHTML(c) {
   return `<article class="card t-${c.tone}">
@@ -715,6 +817,27 @@ function makeDemoForecast() {
   return { utc_offset_seconds: off, hourly: H,
     daily: { time: days, sunrise: days.map(d => d + 'T07:05'), sunset: days.map(d => d + 'T17:05') } };
 }
+
+/* ---- compact / full view ---- */
+const VIEW_KEY = 'avata2-wx-view';
+const phoneMQ = window.matchMedia('(max-width: 640px)');
+function savedView() { try { return localStorage.getItem(VIEW_KEY); } catch (e) { return null; } }
+function applyView() {
+  const compact = (savedView() || (phoneMQ.matches ? 'compact' : 'full')) === 'compact';
+  document.documentElement.classList.toggle('compact', compact);
+  const b = $('#viewBtn'), label = compact ? 'Full view' : 'Compact view';
+  b.setAttribute('aria-label', label); b.title = label; b.querySelector('.lbl').textContent = label;
+  b.querySelector('svg').innerHTML = compact
+    ? '<rect x="4" y="4" width="16" height="7" rx="1.5"/><rect x="4" y="13" width="16" height="7" rx="1.5"/>'
+    : '<rect x="4" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2"/>';
+}
+$('#viewBtn').addEventListener('click', () => {
+  const next = document.documentElement.classList.contains('compact') ? 'full' : 'compact';
+  try { localStorage.setItem(VIEW_KEY, next); } catch (e) {}
+  applyView();
+});
+phoneMQ.addEventListener?.('change', () => { if (!savedView()) applyView(); });
+applyView();
 
 /* ---- location UI ---- */
 $('#searchForm').addEventListener('submit', async e => {
