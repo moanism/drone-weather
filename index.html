@@ -129,7 +129,7 @@ footer p{margin:0 0 6px}
 
   <footer>
     <p>Limits used: max wind resistance 10.7 m/s (Level 5), operating temperature −10 to 40 °C, Normal-mode top speed 8 m/s, GPS + Galileo + BeiDou. The Avata 2 has no water resistance. Thresholds live in one <code>LIMITS</code> object if you want to tune them.</p>
-    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits). Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules.</p>
+    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17) plus control zones and firing areas from <a href="https://www.openaip.net">OpenAIP</a> (CC BY-NC 4.0), stored in <code>airspace-il.geojson</code>. Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
   </footer>
 </div>
 
@@ -138,14 +138,17 @@ footer p{margin:0 0 6px}
    1. CONFIG — thresholds derived from DJI Avata 2 specs & manual guidance
    ========================================================================= */
 const LIMITS = {
-  wind:   { go: 5.4, normalMode: 8.0, max: 10.7 },          // m/s, at 10 m or 120 m (worse of the two)
+  wind:   { go: 5.4, normalMode: 8.0, max: 10.7, atM: 50 },  // m/s, at 10 m or 50 m (worse of the two)
   gust:   { go: 8.0, max: 10.7, spread: 5 },                // m/s; spread = gust minus mean wind
   temp:   { min: -10, max: 40, coldWarn: 5, hotWarn: 35 },  // °C; 5 °C = bottom of battery charging range
   precip: { mm: 0.1, probWarn: 30, probStop: 60 },          // mm/h, %
   cloud:  { baseStop: 150, baseWarn: 500, lowCoverSig: 25, visStop: 1000, visWarn: 3000, rhWarn: 95 },
   gnss:   { go: 15, warn: 10, kpWarn: 5, kpStop: 7, minElevDeg: 10 },
   daylight: { twilightMin: 30 },
+  // Israel recreational rules (Flight Regulations (Drone Operation) 2024, as summarised by the CAAI)
+  airspace: { maxHeightM: 50, runwayM: 2000, edgeWarnM: 300, airportSearchKm: 12 },
 };
+const ZONES_URL = 'airspace-il.geojson';
 const HOURS_AHEAD = 48;
 const STORE_KEY = 'avata2-wx-location';
 
@@ -199,8 +202,8 @@ async function getText(url, ms = 12000) {
    ========================================================================= */
 function fetchForecast(lat, lon) {
   const hourly = ['temperature_2m','dew_point_2m','relative_humidity_2m','precipitation','precipitation_probability',
-    'weather_code','cloud_cover_low','visibility','wind_speed_10m','wind_speed_120m','wind_direction_10m',
-    'wind_direction_120m','wind_gusts_10m'].join(',');
+    'weather_code','cloud_cover_low','visibility','wind_speed_10m','wind_speed_80m','wind_speed_120m',
+    'wind_direction_10m','wind_direction_80m','wind_direction_120m','wind_gusts_10m'].join(',');
   return getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=${hourly}` +
     `&daily=sunrise,sunset&wind_speed_unit=ms&timezone=auto&forecast_days=3`);
 }
@@ -300,15 +303,26 @@ const WET = [51,53,55,56,57,61,63,65,66,67,71,73,75,77,80,81,82,85,86];
 const FOG = [45, 48];
 const lowCloudBase = h => Math.max(0, 125 * (h.t - h.td)); // metres AGL, spread rule of thumb
 
+// Wind at the 50 m height limit. Open-Meteo gives 10, 80 and 120 m; between two levels wind grows
+// roughly with the log of height, so interpolate on ln(height) from 10 m to the nearest level above.
+// With only 10 m, use the 1/7 power law (about 26% more at 50 m).
+function windAt(h, z = LIMITS.wind.atM) {
+  const up = h.w80 != null ? { m: 80, w: h.w80, d: h.d80 } : h.w120 != null ? { m: 120, w: h.w120, d: h.d120 } : null;
+  if (!up) return { w: h.w10 * Math.pow(z / 10, 1 / 7), d: h.d10, from: 'estimated from 10 m' };
+  const f = Math.log(z / 10) / Math.log(up.m / 10);
+  const turn = (((up.d ?? h.d10) - h.d10 + 540) % 360) - 180;
+  return { w: h.w10 + (up.w - h.w10) * f, d: (h.d10 + turn * f + 360) % 360, from: `estimated from 10 m and ${up.m} m` };
+}
+
 function evalWind(h) {
-  const L = LIMITS.wind, w = Math.max(h.w10, h.w120 ?? 0);
+  const L = LIMITS.wind, hi = windAt(h), w = Math.max(h.w10, hi.w);
   let tone, sub;
   if (w >= L.max) { tone = 'stop'; sub = 'Above the 10.7 m/s the Avata 2 is rated for'; }
   else if (w >= L.normalMode) { tone = 'warn'; sub = 'Faster than Normal-mode top speed: fly Sport or Manual to make headway home'; }
   else if (w >= L.go) { tone = 'warn'; sub = 'Over half the rated limit; expect drift and shorter battery life'; }
   else { tone = 'go'; sub = 'Well within the Avata 2’s wind rating'; }
   return { key: 'wind', title: 'Wind speed', tone, value: fmt(w), unit: 'm/s',
-    sub, rule: `10 m: ${fmt(h.w10)} m/s, 120 m: ${fmt(h.w120)} m/s (${fmt(w * 3.6, 0)} km/h worst)` };
+    sub, rule: `10 m: ${fmt(h.w10)} m/s, ${L.atM} m: ${fmt(hi.w)} m/s, ${hi.from} (${fmt(w * 3.6, 0)} km/h worst)` };
 }
 
 function evalGust(h) {
@@ -320,13 +334,13 @@ function evalGust(h) {
 }
 
 function evalDirection(h) {
-  const d = h.d10, d120 = h.d120 ?? d;
-  const shear = Math.abs(((d120 - d + 540) % 360) - 180);
-  const tone = (shear > 45 && (h.w120 ?? 0) >= 5) ? 'warn' : 'info';
+  const d = h.d10, hi = windAt(h), z = LIMITS.wind.atM;
+  const shear = Math.abs(((hi.d - d + 540) % 360) - 180);
+  const tone = (shear > 45 && hi.w >= 5) ? 'warn' : 'info';
   return { key: 'dir', title: 'Wind direction', tone, value: compass(d), unit: `${Math.round(d)}°`,
     extra: arrowSVG(d),
-    sub: tone === 'warn' ? `Wind veers ${Math.round(shear)}° between 10 m and 120 m` : `Drifts toward ${compass(d + 180)}. Start your run upwind so you return with a tailwind`,
-    rule: `At 120 m: from ${compass(d120)} (${Math.round(d120)}°)` };
+    sub: tone === 'warn' ? `Wind veers ${Math.round(shear)}° between 10 m and ${z} m` : `Drifts toward ${compass(d + 180)}. Start your run upwind so you return with a tailwind`,
+    rule: `At ${z} m: from ${compass(hi.d)} (${Math.round(hi.d)}°), ${hi.from}` };
 }
 
 function evalPrecip(h) {
@@ -400,8 +414,8 @@ function evalAirport(h) {
     rule: `${CAT_TEXT[cat] || ''}`, extra: m.rawOb ? `<p class="raw">${esc(m.rawOb)}</p>` : '' };
 }
 
-const EVALUATORS = [evalWind, evalGust, evalDirection, evalPrecip, evalTemp, evalCloud, evalSats, evalDaylight, evalAirport];
-const evaluate = h => EVALUATORS.map(f => f(h));
+const EVALUATORS = [evalAirspace, evalWind, evalGust, evalDirection, evalPrecip, evalTemp, evalCloud, evalSats, evalDaylight, evalAirport, evalHeight];
+const evaluate = h => EVALUATORS.map(f => f(h)).filter(Boolean);
 const verdictOf = cards => worst(cards.filter(c => c.tone !== 'info').map(c => c.tone));
 
 function arrowSVG(fromDeg) {
@@ -412,7 +426,7 @@ function arrowSVG(fromDeg) {
 /* =========================================================================
    6. MODEL — build the next 48 hours
    ========================================================================= */
-const state = { loc: null, hours: [], sel: 0, metar: null, demo: false };
+const state = { loc: null, hours: [], sel: 0, metar: null, demo: false, airspace: null, airspaceErr: '' };
 
 function buildHours(fc, extras) {
   const off = (fc.utc_offset_seconds || 0) * 1000, H = fc.hourly, D = fc.daily;
@@ -427,8 +441,9 @@ function buildHours(fc, extras) {
       t: H.temperature_2m[i], td: H.dew_point_2m[i], rh: H.relative_humidity_2m[i],
       pr: H.precipitation[i], pp: H.precipitation_probability?.[i] ?? 0, wc: H.weather_code[i],
       low: H.cloud_cover_low[i], vis: H.visibility?.[i] ?? 20000,
-      w10: H.wind_speed_10m[i], w120: H.wind_speed_120m?.[i], d10: H.wind_direction_10m[i],
-      d120: H.wind_direction_120m?.[i], g10: H.wind_gusts_10m[i],
+      w10: H.wind_speed_10m[i], w80: H.wind_speed_80m?.[i] ?? null, w120: H.wind_speed_120m?.[i] ?? null,
+      d10: H.wind_direction_10m[i], d80: H.wind_direction_80m?.[i] ?? null, d120: H.wind_direction_120m?.[i] ?? null,
+      g10: H.wind_gusts_10m[i],
     });
   }
   for (const h of hours) {
@@ -439,6 +454,132 @@ function buildHours(fc, extras) {
     h.cards = null;
   }
   return hours;
+}
+
+/* =========================================================================
+   6b. AIRSPACE — fixed zones from the CAAI zone list (AIP section A-17) + airports
+   ========================================================================= */
+// Not authoritative: temporary closures (NOTAMs) and emergency bans are not in the file.
+const ZONE_KIND = {
+  prohibited: { tone: 'stop', label: 'Prohibited area' },
+  drone:      { tone: 'stop', label: 'Drone no-fly area' },
+  park:       { tone: 'stop', label: 'Nature reserve or national park' },
+  restricted: { tone: 'warn', label: 'Restricted area' },
+  danger:     { tone: 'warn', label: 'Danger area' },
+  ctr:        { tone: 'stop', label: 'Control zone around an airport or air base' },
+  atz:        { tone: 'stop', label: 'Aerodrome traffic zone' },
+};
+let zonesPromise = null;
+function loadZones() {
+  if (!zonesPromise) zonesPromise = getJSON(ZONES_URL).catch(e => { zonesPromise = null; throw e; });
+  return zonesPromise;
+}
+
+// Local flat projection in metres around (lat0, lon0); fine at the scale of one zone.
+function projector(lat0, lon0) {
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+  return ([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * ky];
+}
+function insideRing(pt, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function distToRingM(pt, ring) {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, ay] = ring[j], [bx, by] = ring[i], dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(pt[0] - ax - t * dx, pt[1] - ay - t * dy));
+  }
+  return best;
+}
+// Returns { inside, edgeM } for one feature; edgeM = distance to the boundary in metres.
+function zoneHit(f, lat, lon) {
+  const g = f.geometry, P = projector(lat, lon), me = [0, 0];
+  if (g.type === 'Point') {
+    const d = haversineKm(lat, lon, g.coordinates[1], g.coordinates[0]) * 1000, r = f.properties.radiusM;
+    return { inside: d <= r, edgeM: Math.abs(d - r) };
+  }
+  const polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+  let inside = false, edgeM = Infinity;
+  for (const poly of polys) {
+    const rings = poly.map(r => r.map(P));
+    if (insideRing(me, rings[0]) && !rings.slice(1).some(h => insideRing(me, h))) inside = true;
+    for (const r of rings) edgeM = Math.min(edgeM, distToRingM(me, r));
+  }
+  return { inside, edgeM };
+}
+// Does the zone reach down into the 0–50 m band we're allowed to fly in?
+function reachesUs(p, groundM) {
+  const low = p.lower || { m: 0, ref: 'GND' };
+  const lowAgl = low.ref === 'AMSL' ? (groundM == null ? 0 : low.m - groundM) : low.m;
+  return lowAgl <= LIMITS.airspace.maxHeightM;
+}
+const zoneName = p => `${esc(p.id)}${p.name ? ' ' + esc(p.name) : ''}`;
+
+// Airports near the spot, from the same service the METAR comes from. Runway length (ft) widens the 2 km rule.
+async function fetchAirports(lat, lon) {
+  const d = LIMITS.airspace.airportSearchKm / 111;
+  const bbox = [lat - d, lon - d, lat + d, lon + d].map(v => v.toFixed(3)).join(',');
+  const list = await getJSON(`https://aviationweather.gov/api/data/airport?bbox=${bbox}&format=json`);
+  return (Array.isArray(list) ? list : []).filter(a => a.lat != null && a.lon != null).map(a => {
+    const lens = (a.runways || []).map(r => parseFloat(String(r.dimension || '').split('x')[0])).filter(n => n > 0);
+    const halfRunwayM = lens.length ? Math.max(...lens) * 0.3048 / 2 : 0;
+    const distM = haversineKm(lat, lon, a.lat, a.lon) * 1000;
+    return { id: a.icaoId || a.id || '', name: a.name || '', distM, clearM: distM - halfRunwayM, hasRunways: lens.length > 0 };
+  }).sort((a, b) => a.clearM - b.clearM);
+}
+
+// One result per location (zones don't change by the hour in this file).
+function assessAirspace(zones, airports, lat, lon, groundM) {
+  const res = { tone: 'go', hits: [], near: [], airport: null, inCoverage: true, meta: zones };
+  const c = zones.coverage;                               // [[south, west], [north, east]]
+  if (c && (lat < c[0][0] || lat > c[1][0] || lon < c[0][1] || lon > c[1][1])) { res.inCoverage = false; res.tone = 'info'; return res; }
+  for (const f of zones.features || []) {
+    const p = f.properties || {}, kind = ZONE_KIND[p.kind]; if (!kind) continue;
+    const { inside, edgeM } = zoneHit(f, lat, lon);
+    if (!reachesUs(p, groundM)) continue;
+    if (inside) res.hits.push({ p, kind });
+    else if (edgeM <= LIMITS.airspace.edgeWarnM) res.near.push({ p, kind, edgeM });
+  }
+  if (airports && airports.length) {
+    const a = airports[0];
+    if (a.clearM <= LIMITS.airspace.runwayM) res.airport = a;
+  }
+  const tones = [...res.hits.map(x => x.kind.tone), res.near.length ? 'warn' : 'go', res.airport ? 'stop' : 'go'];
+  res.tone = worst(tones);
+  return res;
+}
+
+function evalAirspace() {
+  const a = state.airspace;
+  const rule = 'Fixed zones from the CAAI zone list and OpenAIP. Nature reserves, control zones OpenAIP doesn’t list, temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
+  if (state.demo) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Not checked for sample data', rule };
+  if (!a) return { key: 'air', title: 'Airspace', tone: 'info', value: '?', unit: '', sub: state.airspaceErr || 'Zone list not loaded', rule };
+  const ed = a.meta.edition ? ` Zone list ${esc(a.meta.edition)}${a.meta.effective ? ', ' + esc(a.meta.effective) : ''}.` : '';
+  if (!a.inCoverage) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Outside Israel: no zone data for this spot', rule };
+  const empty = !(a.meta.features || []).length;
+  const lines = [];
+  if (empty) lines.push('Zone list not added yet, so zones weren’t checked');
+  for (const x of a.hits) lines.push(`Inside ${zoneName(x.p)} (${x.kind.label.toLowerCase()})${x.p.hours ? `, ${esc(x.p.hours)}` : ''}`);
+  if (a.airport) lines.push(`${fmt(Math.max(0, a.airport.clearM) / 1000, 1)} km from ${a.airport.hasRunways ? 'the runway at ' : ''}${esc(a.airport.id)} ${esc(a.airport.name)}; keep 2 km away`);
+  for (const x of a.near) lines.push(`${fmt(x.edgeM, 0)} m from the edge of ${zoneName(x.p)}`);
+  const tone = empty && a.tone === 'go' ? 'info' : a.tone;
+  const value = tone === 'stop' ? 'No-fly' : tone === 'warn' ? 'Check' : tone === 'info' ? '?' : 'Clear';
+  const sub = (lines.length ? lines.join('. ') + '.' : 'Not inside any fixed zone.') + ed +
+    (a.airportsErr ? ' Couldn’t check nearby airports.' : '');
+  return { key: 'air', title: 'Airspace', tone, value, unit: '', sub, rule };
+}
+
+function evalHeight() {
+  if (state.demo || !state.airspace || !state.airspace.inCoverage) return null;
+  return { key: 'alt', title: 'Height limit', tone: 'info', value: String(LIMITS.airspace.maxHeightM), unit: 'm',
+    sub: 'Highest you may fly above the ground for recreation in Israel',
+    rule: 'The wind and direction cards check the wind at this height' };
 }
 
 /* =========================================================================
@@ -518,11 +659,17 @@ async function load(loc) {
   try { fc = await fetchForecast(loc.lat, loc.lon); }
   catch (e) { return startDemo(loc, true); }
   showNotice('');
-  const [metar, kp, tles] = await Promise.allSettled([fetchMetar(loc.lat, loc.lon), fetchKp(), fetchTles()]);
+  const [metar, kp, tles, zones, apts] = await Promise.allSettled([fetchMetar(loc.lat, loc.lon), fetchKp(), fetchTles(),
+    loadZones(), fetchAirports(loc.lat, loc.lon)]);
   state.metar = metar.status === 'fulfilled' ? metar.value : null;
+  state.airspace = null; state.airspaceErr = '';
+  if (zones.status === 'fulfilled') {
+    state.airspace = assessAirspace(zones.value, apts.status === 'fulfilled' ? apts.value : null, loc.lat, loc.lon, fc.elevation);
+    state.airspace.airportsErr = apts.status === 'rejected';
+  } else state.airspaceErr = 'Couldn’t load the zone list';
   state.demo = false;
   state.hours = buildHours(fc, { kp: kp.status === 'fulfilled' ? kp.value : null, tles: tles.status === 'fulfilled' ? tles.value : null });
-  const missing = [metar.status === 'rejected' && 'airport report', kp.status === 'rejected' && 'Kp index', tles.status === 'rejected' && 'satellite orbits'].filter(Boolean);
+  const missing = [metar.status === 'rejected' && 'airport report', zones.status === 'rejected' && 'airspace zones', kp.status === 'rejected' && 'Kp index', tles.status === 'rejected' && 'satellite orbits'].filter(Boolean);
   setStatus(`Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${missing.length ? `. Couldn’t load: ${missing.join(', ')}` : ''}`);
   render();
 }
@@ -546,7 +693,7 @@ function makeDemoForecast() {
   const base = new Date(now.getTime() + off * 1000); base.setUTCHours(0, 0, 0, 0);
   const iso = ms => new Date(ms).toISOString().slice(0, 16);
   const H = { time: [], temperature_2m: [], dew_point_2m: [], relative_humidity_2m: [], precipitation: [], precipitation_probability: [],
-    weather_code: [], cloud_cover_low: [], visibility: [], wind_speed_10m: [], wind_speed_120m: [], wind_direction_10m: [], wind_direction_120m: [], wind_gusts_10m: [] };
+    weather_code: [], cloud_cover_low: [], visibility: [], wind_speed_10m: [], wind_speed_80m: [], wind_speed_120m: [], wind_direction_10m: [], wind_direction_80m: [], wind_direction_120m: [], wind_gusts_10m: [] };
   for (let i = 0; i < 72; i++) {
     const hr = i % 24, d = Math.sin((hr - 9) / 24 * 2 * Math.PI);
     const front = Math.exp(-((i - 40) ** 2) / 30);          // a passing front tomorrow afternoon
@@ -560,8 +707,8 @@ function makeDemoForecast() {
     H.weather_code.push(front > .5 ? 61 : (hr < 7 && i < 24 ? 45 : 2));
     H.cloud_cover_low.push(Math.round(20 + 70 * front + (hr < 7 && i < 24 ? 60 : 0)));
     H.visibility.push(hr < 7 && i < 24 ? 800 : 15000 - 9000 * front);
-    H.wind_speed_10m.push(+w.toFixed(1)); H.wind_speed_120m.push(+(w * 1.35).toFixed(1));
-    H.wind_direction_10m.push(Math.round(230 + 40 * front)); H.wind_direction_120m.push(Math.round(245 + 40 * front));
+    H.wind_speed_10m.push(+w.toFixed(1)); H.wind_speed_80m.push(+(w * 1.3).toFixed(1)); H.wind_speed_120m.push(+(w * 1.35).toFixed(1));
+    H.wind_direction_10m.push(Math.round(230 + 40 * front)); H.wind_direction_80m.push(Math.round(242 + 40 * front)); H.wind_direction_120m.push(Math.round(245 + 40 * front));
     H.wind_gusts_10m.push(+(w * 1.6 + 1).toFixed(1));
   }
   const days = [0, 1, 2].map(k => iso(base.getTime() + k * 864e5).slice(0, 10));
