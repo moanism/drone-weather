@@ -543,7 +543,7 @@ function assessAirspace(zones, airports, lat, lon, groundM) {
 
 function evalAirspace() {
   const a = state.airspace;
-  const rule = 'Fixed zones from the CAAI zone list. Temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
+  const rule = 'Fixed zones from the CAAI zone list. Nature reserves, some military firing areas, temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
   if (state.demo) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Not checked for sample data', rule };
   if (!a) return { key: 'air', title: 'Airspace', tone: 'info', value: '?', unit: '', sub: state.airspaceErr || 'Zone list not loaded', rule };
   const ed = a.meta.edition ? ` Zone list ${esc(a.meta.edition)}${a.meta.effective ? ', ' + esc(a.meta.effective) : ''}.` : '';
