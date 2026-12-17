@@ -106,7 +106,7 @@ footer p{margin:0 0 6px}
 .btn svg{display:none}
 .t-short{display:none}
 .btn.view{padding:0;margin-top:4px;border:0;background:none;color:var(--accent);font-size:.85rem;text-decoration:underline;text-underline-offset:2px}
-.tiles,.sheet,.fine{display:none}
+.tiles,.sheet,.fine,.info-btn{display:none}
 
 /* ---- Compact view: every card on one phone screen, details on tap ---- */
 html.compact body{font-size:15px}
@@ -151,6 +151,13 @@ html.compact .tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));g
 .tile:active{filter:brightness(.95)}
 html.compact .fine{display:block;margin:8px 2px 0;font-size:.74rem;color:var(--muted)}
 html.compact footer{margin-top:18px;font-size:.76rem}
+html.compact body.has-data footer{display:none}
+html.compact .ribbon-head{align-items:center}
+html.compact .info-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-4px -2px -4px 0;padding:0;border:0;background:none;color:var(--muted);cursor:pointer;border-radius:50%}
+html.compact .info-btn svg{width:19px;height:19px}
+.sheet .about{padding:2px 4px 0;font-size:.86rem;color:var(--ink)}
+.sheet .about p{margin:0 0 10px}
+.sheet .about h3{margin:0 0 6px;font-size:1rem}
 
 /* details sheet */
 .sheet[open]{display:block}
@@ -668,7 +675,7 @@ function render() {
       </div>
     </section>
     <section class="ribbon-wrap" aria-label="Next 48 hours">
-      <div class="ribbon-head"><span>Next 48 hours, tap an hour</span><span>${legend()}</span></div>
+      <div class="ribbon-head"><span>Next 48 hours, tap an hour</span><span>${legend()}</span><button type="button" class="info-btn" id="infoBtn" aria-label="Limits used and data sources" title="Limits used and data sources"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor" stroke="none"/></svg></button></div>
       <div class="ribbon" id="ribbon">${hours.map((x, i) => {
         const newDay = i > 0 && x.time.slice(0, 10) !== hours[i - 1].time.slice(0, 10);
         return `<button class="hr ${x.verdict}${newDay ? ' newday' : ''}" data-i="${i}" aria-pressed="${i === state.sel}"
@@ -684,6 +691,8 @@ function render() {
     const b = e.target.closest('.hr'); if (!b) return;
     state.sel = +b.dataset.i; const x = $('#ribbon').scrollLeft; render(); $('#ribbon').scrollLeft = x;
   });
+  document.body.classList.add('has-data');
+  $('#infoBtn').addEventListener('click', openInfo);
   $('#tiles').addEventListener('click', e => {
     const b = e.target.closest('.tile'); if (b) openSheet(b.dataset.k);
   });
@@ -708,11 +717,19 @@ function tileHTML(c) {
 function openSheet(key) {
   const h = state.hours[state.sel], c = h && h.cards.find(x => x.key === key);
   if (!c) return;
+  showSheet(`${dayOf(h.time)} ${hhmm(h.time)} at ${esc(state.loc.name)}`, cardHTML(c), 'Card details');
+}
+// Limits used and data sources: in the compact view they live behind the info button instead of the page footer.
+function openInfo() {
+  showSheet('About this forecast', `<div class="about"><p>${legend()}.</p>${$('footer').innerHTML}</div>`, 'Limits used and data sources');
+}
+function showSheet(head, body, label) {
   const sh = $('#sheet');
+  sh.setAttribute('aria-label', label);
   sh.innerHTML = `<div class="sheet-in">
-    <div class="sheet-head"><span>${dayOf(h.time)} ${hhmm(h.time)} at ${esc(state.loc.name)}</span>
+    <div class="sheet-head"><span>${head}</span>
       <button class="btn" type="button" id="sheetClose">Close</button></div>
-    ${cardHTML(c)}</div>`;
+    ${body}</div>`;
   $('#sheetClose').onclick = () => sh.close();
   if (sh.open) return;
   if (typeof sh.showModal === 'function') sh.showModal(); else sh.setAttribute('open', '');
