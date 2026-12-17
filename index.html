@@ -129,7 +129,7 @@ footer p{margin:0 0 6px}
 
   <footer>
     <p>Limits used: max wind resistance 10.7 m/s (Level 5), operating temperature −10 to 40 °C, Normal-mode top speed 8 m/s, GPS + Galileo + BeiDou. The Avata 2 has no water resistance. Thresholds live in one <code>LIMITS</code> object if you want to tune them.</p>
-    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17, stored in <code>airspace-il.geojson</code>). Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
+    <p>Data: Open-Meteo (forecast, place search), aviationweather.gov (METAR), NOAA SWPC (Kp), CelesTrak (satellite orbits), Civil Aviation Authority of Israel zone list (AIP section A-17) plus control zones and firing areas from <a href="https://www.openaip.net">OpenAIP</a> (CC BY-NC 4.0), stored in <code>airspace-il.geojson</code>. Low cloud base is estimated from the temperature–dew point spread. This is a planning aid, not a substitute for your own judgment or local drone rules. The airspace card covers fixed zones only: temporary closures and emergency bans are published in DronesIL, so check it before every flight.</p>
   </footer>
 </div>
 
@@ -466,6 +466,8 @@ const ZONE_KIND = {
   park:       { tone: 'stop', label: 'Nature reserve or national park' },
   restricted: { tone: 'warn', label: 'Restricted area' },
   danger:     { tone: 'warn', label: 'Danger area' },
+  ctr:        { tone: 'stop', label: 'Control zone around an airport or air base' },
+  atz:        { tone: 'stop', label: 'Aerodrome traffic zone' },
 };
 let zonesPromise = null;
 function loadZones() {
@@ -555,7 +557,7 @@ function assessAirspace(zones, airports, lat, lon, groundM) {
 
 function evalAirspace() {
   const a = state.airspace;
-  const rule = 'Fixed zones from the CAAI zone list. Nature reserves, some military firing areas, temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
+  const rule = 'Fixed zones from the CAAI zone list and OpenAIP. Nature reserves, control zones OpenAIP doesn’t list, temporary closures and emergency bans aren’t included: check DronesIL before takeoff';
   if (state.demo) return { key: 'air', title: 'Airspace', tone: 'info', value: '–', unit: '', sub: 'Not checked for sample data', rule };
   if (!a) return { key: 'air', title: 'Airspace', tone: 'info', value: '?', unit: '', sub: state.airspaceErr || 'Zone list not loaded', rule };
   const ed = a.meta.edition ? ` Zone list ${esc(a.meta.edition)}${a.meta.effective ? ', ' + esc(a.meta.effective) : ''}.` : '';
